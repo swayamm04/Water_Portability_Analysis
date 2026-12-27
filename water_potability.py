@@ -13,59 +13,35 @@ df.head()
 
 df.describe()   #statistics
 df.duplicated().any()
-#fill null values with mean
-df['ph']=df['ph'].fillna(df['ph'].mean())
-df['Trihalomethanes']=df['Trihalomethanes'].fillna(df['Trihalomethanes'].mean())
-df['Sulfate']=df['Sulfate'].fillna(df['Sulfate'].mean())
 
-df.isnull().sum()
-corr_matrix=df.corr()
-corr_matrix
-
-plt.figure(figsize=(18,16))
-sns.heatmap(corr_matrix,annot=True,cmap='coolwarm')
-
-corr_matrix1=corr_matrix.abs()
-upper_tri=corr_matrix1.where(np.triu(np.ones(corr_matrix1.shape),k=1).astype(np.bool_))
-
-#diff btw columns and target
-for col in df.columns:
-  sns.histplot(data=df,x=col,hue='Potability',kde=True)
- 
-sns.countplot(data=df, x='Potability')
-df['Potability'].value_counts()
-
-corr_matrix = df.corr()
-
-# Extracting the correlation values for potability
-potability_corr = corr_matrix['Potability'].drop('Potability')  # Exclude self-correlation
-
-# Finding the feature with the highest correlation with potability
-highest_corr_feature = potability_corr.abs()  # Get the feature name with the highest absolute correlation
-# highest_corr_value = potability_corr[highest_corr_feature]  # Get the correlation value
-
-print("Feature with the highest correlation with potability:")
-print(f"{highest_corr_feature}: {highest_corr_feature}")
-
-x=df.drop('Potability',axis=1)
-y=df['Potability']
-
-x.head()
-y.head()
-
-from sklearn.preprocessing import StandardScaler
-sc=StandardScaler()
-x_scaled=sc.fit_transform(x)
+x = df.drop('Potability', axis=1)
+y = df['Potability']
 
 # Parse CLI args
 parser = argparse.ArgumentParser(description='Water potability training / prediction')
 parser.add_argument('--no-input', action='store_true', help='Run training and save model, skip interactive prompts')
 args = parser.parse_args()
 
-from sklearn.model_selection import train_test_split
-x_train,x_test,y_train,y_test=train_test_split(x,y,test_size=0.2,random_state=42,stratify=y)
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score, GridSearchCV
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 
-x_train.shape, x_test.shape
+# Split before any imputation or scaling to prevent data leakage
+x_train, x_test, y_train, y_test = train_test_split(
+    x, y, test_size=0.2, random_state=42, stratify=y
+)
+
+if not args.no_input:
+    # Exploratory visualization using training data only
+    train_df = x_train.copy()
+    train_df['Potability'] = y_train
+    corr_matrix = train_df.corr()
+    plt.figure(figsize=(18, 16))
+    sns.heatmap(corr_matrix, annot=True, cmap='coolwarm')
+    for col in train_df.columns:
+        sns.histplot(data=train_df, x=col, hue='Potability', kde=True)
+    sns.countplot(data=train_df, x='Potability')
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
@@ -77,81 +53,81 @@ from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.ensemble import AdaBoostClassifier
 
-LR=LogisticRegression()
-SVM=SVC()
-KNN=KNeighborsClassifier()
-DT=DecisionTreeClassifier()
-RF=RandomForestClassifier()
-ETC=ExtraTreesClassifier()
-GBC=GradientBoostingClassifier()
-NB=GaussianNB()
-ABC=AdaBoostClassifier()
+LR = LogisticRegression(max_iter=1000, random_state=42)
+SVM = SVC(random_state=42)
+KNN = KNeighborsClassifier()
+DT = DecisionTreeClassifier(random_state=42)
+RF = RandomForestClassifier(random_state=42)
+ETC = ExtraTreesClassifier(random_state=42)
+GBC = GradientBoostingClassifier(random_state=42)
+NB = GaussianNB()
+ABC = AdaBoostClassifier(random_state=42)
 
-from sklearn.model_selection import cross_val_score
-
-models=[LR,SVM,KNN,DT,RF,ETC,GBC,NB,ABC]
-features=x_scaled
-labels=y
-cv=5
-accu_list=[]
-ModelName=[]
+models = [LR, SVM, KNN, DT, RF, ETC, GBC, NB, ABC]
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+accu_list = []
+ModelName = []
 
 for model in models:
-  model_name=model.__class__.__name__
-  accuracies=cross_val_score(model,features,labels,cv=cv, scoring='accuracy')
-  accu_list.append(accuracies.mean()*100)
-  ModelName.append(model_name)
+    model_name = model.__class__.__name__
+    pipe = Pipeline([
+        ('imputer', SimpleImputer(strategy='mean')),
+        ('scaler', StandardScaler()),
+        ('clf', model)
+    ])
+    accuracies = cross_val_score(pipe, x_train, y_train, cv=cv, scoring='accuracy')
+    accu_list.append(accuracies.mean() * 100)
+    ModelName.append(model_name)
 
-model_acc_df=pd.DataFrame({'Model':ModelName,'Cross_Val_Accuracy':accu_list})
-model_acc_df
+model_acc_df = pd.DataFrame({'Model': ModelName, 'Cross_Val_Accuracy': accu_list}).sort_values(
+    'Cross_Val_Accuracy', ascending=False
+)
+print("5-Fold CV Accuracy (Train Set Only):")
+print(model_acc_df.to_string(index=False))
 
-SVM.fit(x_train,y_train)
-ETC.fit(x_train,y_train)
-RF.fit(x_train,y_train)
-y_pred_SVM=SVM.predict(x_test)
-y_pred_ETC=ETC.predict(x_test)
-y_pred_RF=RF.predict(x_test)
+from sklearn.metrics import classification_report, accuracy_score, f1_score, roc_auc_score
 
-from sklearn.metrics import classification_report
-print(classification_report(y_test,y_pred_SVM))
-print(classification_report(y_test,y_pred_RF))
-print(classification_report(y_test,y_pred_ETC))
+rf_pipeline = Pipeline([
+    ('imputer', SimpleImputer(strategy='mean')),
+    ('scaler', StandardScaler()),
+    ('rf', RandomForestClassifier(random_state=42))
+])
 
-from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
-from sklearn.model_selection import StratifiedKFold
+params_RF = {
+    "rf__min_samples_split": [2, 6],
+    "rf__min_samples_leaf": [1, 4],
+    "rf__n_estimators": [100, 200, 300],
+    "rf__criterion": ["gini", "entropy"]
+}
 
-params_RF={"min_samples_split":[2, 6],
-           "min_samples_leaf":[1, 4],
-           "n_estimators":[100, 200, 300],
-           "criterion":["gini", "entropy"]
-           }
+GridSearchCV_RF = GridSearchCV(
+    estimator=rf_pipeline,
+    param_grid=params_RF,
+    cv=cv,
+    verbose=1,
+    n_jobs=-1,
+    scoring="accuracy",
+    return_train_score=True
+)
 
-cv_method=StratifiedKFold(n_splits=3)
-GridSearchCV_RF=GridSearchCV(estimator=RandomForestClassifier(),
-                             param_grid=params_RF,
-                             cv=cv_method,
-                             verbose=1,
-                             n_jobs=2,
-                             scoring="accuracy",
-                             return_train_score=True
-                             )
+GridSearchCV_RF.fit(x_train, y_train)
+best_params_RF = GridSearchCV_RF.best_params_
+print("Best Hyperparameters for Random Forest are = ", best_params_RF)
+print(f"Best CV Accuracy = {GridSearchCV_RF.best_score_ * 100:.2f}%")
 
-GridSearchCV_RF.fit(x_train,y_train)
-best_params_RF=GridSearchCV_RF.best_params_
-print("Best Hyperparameters for Random Forest are = ",best_params_RF)
+best_pipeline = GridSearchCV_RF.best_estimator_
+best_imputer = best_pipeline.named_steps['imputer']
+std_scalar = best_pipeline.named_steps['scaler']
+best_estimator = best_pipeline.named_steps['rf']
 
-# Keep the best estimator from GridSearchCV_RF
-best_estimator = GridSearchCV_RF.best_estimator_
-
-GridSearchCV_RF.score(x_test,y_test)
-
-# Fit the best estimator and evaluate
-best_estimator.fit(x_train, y_train)
-y_pred_best = best_estimator.predict(x_test)
+# Evaluate on held-out test set (transforming x_test with train-fitted imputer & scaler)
+y_pred_best = best_pipeline.predict(x_test)
+y_prob_best = best_pipeline.predict_proba(x_test)[:, 1]
 print(classification_report(y_test, y_pred_best))
-
-from sklearn.metrics import accuracy_score
-print(f"Accuracy of Random Forest Model ={round(accuracy_score(y_test, y_pred_best)*100,2)}%")
+print(f"Test Accuracy of Random Forest Model = {accuracy_score(y_test, y_pred_best) * 100:.2f}%")
+print(f"Test Weighted F1 = {f1_score(y_test, y_pred_best, average='weighted') * 100:.2f}%")
+print(f"Test Binary F1 (Potable) = {f1_score(y_test, y_pred_best) * 100:.2f}%")
+print(f"Test ROC-AUC = {roc_auc_score(y_test, y_prob_best) * 100:.2f}%")
 
 # Print feature importances (match features only)
 feature_names = x.columns
@@ -159,16 +135,9 @@ for score, name in zip(best_estimator.feature_importances_, feature_names):
     print(name, round(score, 2))
 
 if args and getattr(args, 'no_input', False):
-    # Save model and scaler, then exit before interactive prompts
     pickle.dump(best_estimator, open('model.pkl', 'wb'))
-    # Create and fit the scaler before saving
-    std_scalar = StandardScaler()
-    std_scalar.fit(x_train)
-    try:
-        pickle.dump(std_scalar, open('scaler.pkl', 'wb'))
-    except Exception:
-        pass
-    print('Saved model and scaler; exiting due to --no-input')
+    pickle.dump(std_scalar, open('scaler.pkl', 'wb'))
+    print('Saved model.pkl and scaler.pkl; exiting due to --no-input')
     sys.exit(0)
 
 df.columns

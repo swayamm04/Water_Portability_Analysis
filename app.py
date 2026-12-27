@@ -380,10 +380,12 @@ elif page == "Batch Analysis":
                     if model is None:
                         st.error("Model not loaded. Please ensure model.pkl is available.")
                     else:
-                        X_batch = batch_df[feature_names]
+                        X_batch = batch_df[feature_names].copy()
                         
                         scaler = get_scaler()
-                        X_scaled = scaler.transform(X_batch)
+                        if hasattr(scaler, 'mean_'):
+                            X_batch = X_batch.fillna(pd.Series(scaler.mean_, index=feature_names))
+                        X_scaled = scaler.transform(X_batch.values)
                         
                         predictions = model.predict(X_scaled)
                         predictions_proba = model.predict_proba(X_scaled)
@@ -481,16 +483,24 @@ elif page == "Feature Analysis":
         if st.button("🔍 Run RFE Analysis", type="primary"):
             with st.spinner("Running RFE analysis..."):
                 try:
-                    X = df.drop('Potability', axis=1)
-                    y = df['Potability']
+                    raw_df = pd.read_csv('water_potability.csv')
+                    X = raw_df[feature_names]
+                    y = raw_df['Potability']
                     
                     from sklearn.model_selection import train_test_split
+                    from sklearn.impute import SimpleImputer
                     X_train, X_test, y_train, y_test = train_test_split(
                         X, y, test_size=0.2, random_state=42, stratify=y
                     )
+                    imputer = SimpleImputer(strategy='mean')
+                    X_train_imp = imputer.fit_transform(X_train)
+                    X_test_imp = imputer.transform(X_test)
+                    rfe_scaler = StandardScaler()
+                    X_train_scaled = rfe_scaler.fit_transform(X_train_imp)
+                    X_test_scaled = rfe_scaler.transform(X_test_imp)
                     
                     rfe = RFE(model, n_features_to_select=n_features)
-                    rfe.fit(X_train, y_train)
+                    rfe.fit(X_train_scaled, y_train)
                     
                     rfe_results = pd.DataFrame({
                         'Feature': feature_names,
@@ -514,7 +524,7 @@ elif page == "Feature Analysis":
                         for feat in selected_features:
                             st.success(f"✅ {feat}")
                         
-                        st.info(f"**RFE Score:** {rfe.score(X_test, y_test)*100:.2f}%")
+                        st.info(f"**RFE Score:** {rfe.score(X_test_scaled, y_test)*100:.2f}%")
                     
                     fig = px.bar(rfe_results, 
                                x='Ranking', 
